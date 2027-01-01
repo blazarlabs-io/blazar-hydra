@@ -4,6 +4,8 @@ Repository containing all the blckochain onchain/offchain code for the Hydrapay 
 
 ## Hydra / Cardano deployment
 
+**Delivered code (Project Catalyst 1200128, Milestone 5).** The delivered Hydra 2.x code is the [hydra-2x-migration branch](https://github.com/blazarlabs-io/blazar-hydra/tree/hydra-2x-migration) at merge commit `fa9d437` ([pull request #92](https://github.com/blazarlabs-io/blazar-hydra/pull/92), 12 October 2026). On that branch the payer's phone signs every payment with its own ed25519 key, the validator verifies that signature on `Pay`, and a head with decommits closes and fans out. The README of that branch has the details.
+
 The documented Hydra 2.x deployment is maintained on the [hydra-2x-migration branch](https://github.com/blazarlabs-io/blazar-hydra/tree/hydra-2x-migration). Its existing deployment files are available at the following recorded source revision:
 
 - [Docker Compose stack](https://github.com/blazarlabs-io/blazar-hydra/blob/d2bc41827caf0b332136df76c6c139e3d466b1ef/docker-compose.yaml): Cardano node 11.0.1, Hydra node 2.2.0, the Blazar backend and Caddy.
@@ -14,7 +16,7 @@ The documented Hydra 2.x deployment is maintained on the [hydra-2x-migration bra
 
 Use the source, Compose file and runbook from the same migration checkout. The administrator supplies deployment-specific configuration (`.env`, signing keys and `Caddyfile`); keys and credentials must not be committed. Regenerate protocol cost models as instructed for the target network. The Compose file uses a mutable backend image tag, so record the deployed image digest and corresponding source revision when preparing a deployment.
 
-These links replace the empty `hydra-setup` and `cardano-node` download references for the documented Hydra 2.x route. They do not establish the exact image used in a historical demonstration, or prove that a particular APK was built from the current mobile source. The migration runbook also documents the fan-out-after-decommit limitation.
+These links replace the empty `hydra-setup` and `cardano-node` download references for the documented Hydra 2.x route. They do not establish the exact image used in a historical demonstration, or prove that a particular APK was built from the current mobile source. The migration runbook also documents the fan-out-after-decommit issue of that revision; it was resolved in pull request #92.
 
 The branch descriptions below describe the older main/demo flows and should not be mixed with the Hydra 2.x deployment without checking compatibility.
 
@@ -36,6 +38,8 @@ npm run dev
 ### Branch: demo-native-assets
 
 This branch is the same as the main branch but it also supports native assets. The main difference is the removal of signatures from the client-side. Everything is taken care of in the backend. We use this branch to demo the mobile app payment using the BLE contactless terminal.
+
+> **Historical branch.** It is not the delivered code. On the Hydra 2.x line the payer's signature is required again: the phone signs every payment and the validator verifies it (pull request #92, branch `hydra-2x-migration`).
 
 ```bash
 cd blazar-hydra

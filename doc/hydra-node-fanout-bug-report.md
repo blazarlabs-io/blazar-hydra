@@ -1,5 +1,11 @@
 # Draft bug report for `cardano-scaling/hydra`
 
+> **Not filed; superseded on 12 October 2026.** The head-close failures of this application were
+> traced to two causes in the application itself and fixed in pull request #92: see
+> [hydra-2x-migration.md](./hydra-2x-migration.md#fanout-after-decommit-resolved-in-october-2026).
+> With that fix, heads with decommits close and fan out on hydra-node 2.4.1 (build `44173ead`).
+> The draft below describes hydra-node 2.2.0 and was not re-tested there; it is kept as history.
+
 > Copy/paste into a new issue at https://github.com/cardano-scaling/hydra/issues. Fill in the
 > `<...>` placeholders (tx ids / closed datum) from a real run before filing.
 

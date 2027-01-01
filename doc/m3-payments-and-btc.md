@@ -5,6 +5,11 @@ support in Hydra Contactless Micropayments app". Networks: **Bitcoin testnet3** 
 preprod** only. No mainnet, no real funds. Public API: `https://blazar-api.cardano.vip`
 (`GET /health`). Live results are in [section 7](#7-verified-on-preprod-october-2026).
 
+> **Scope.** This document describes Milestone 3 as deployed in October 2026: the code up to pull
+> request #91 (merge commit `e37fdd1`). Since pull request #92 the payer's phone signs every payment:
+> `POST /payments/:id/authorize` then needs a registered phone key and a signature (see the
+> [README](../README.md#status-12-october-2026)).
+
 ## 1. Architecture
 
 ```

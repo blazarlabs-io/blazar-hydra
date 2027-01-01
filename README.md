@@ -9,6 +9,25 @@ backed by a local **`cardano-node 11.0.1`**.
 > **New here?** Read [`doc/hydra-2x-migration.md`](./doc/hydra-2x-migration.md) for the
 > architecture, the Hydra 2.x funding model, and the (critical) protocol-parameter setup.
 
+## Status (12 October 2026)
+
+Since [pull request #92](https://github.com/blazarlabs-io/blazar-hydra/pull/92):
+
+- **The payer signs every payment.** The payer's phone registers its ed25519 public key
+  (`PUT /accounts/me/public-key`) and deposits are locked under that key. The validator's `Pay`
+  requires the payer's signature over the `PayInfo` being paid
+  ([`lib/consent.ak`](./src/onchain/hydra-pay/lib/consent.ak)), and the backend refuses an
+  authorization without it.
+- **A head closes and fans out, also after withdrawals.** A commit deposits only the user's funds
+  UTxO, validation tokens minted on L1 are no longer burned inside the head, and `Close` is sent
+  only when the head output on L1 and the L2 state hold the same tokens. See
+  [Fanout after decommit](./doc/hydra-2x-migration.md#fanout-after-decommit-resolved-in-october-2026).
+
+Verified on Cardano preprod on 12 October 2026: five heads were opened, used, closed and finalized,
+with `hydra-node 2.4.1` (build `44173ead` of the Hydra `master` branch), `cardano-node 11.1.2`, and
+Kupo + Ogmios as the L1 provider (`PROVIDER_TYPE=kupmios`). [`docker-compose.yaml`](./docker-compose.yaml)
+still pins `hydra-node 2.2.0` and `cardano-node 11.0.1`; that stack has not been re-run with this code.
+
 ## How it works
 
 ```
@@ -19,7 +38,8 @@ backed by a local **`cardano-node 11.0.1`**.
 - **Deposit** — users lock funds at the Blazar validator on L1 (one UTxO per user, by datum).
 - **Open head & fund** — the admin opens an empty Hydra head (`Init`) and adds the deposits
   as **incremental commits**, plus a pure-ADA admin collateral UTxO. The head becomes `RUNNING`.
-- **Pay** — users pay merchants with feeless, instant transactions **inside the head**.
+- **Pay** — users pay merchants with feeless, instant transactions **inside the head**. Each
+  payment is signed by the payer's phone, and the validator verifies the signature.
 - **Settle** — users and merchants withdraw to L1 via **decommit** at any time; closing the
   head fans every remaining UTxO out to L1.
 
@@ -34,13 +54,14 @@ transactions and drives the head.
 │   11.0.1      │node.socket│    2.2.0     │  :4001    │  (this API)   │         │ (TLS) │
 └──────────────┘           └──────────────┘           └──────────────┘         └───────┘
         ▲                                                     │
-        └────────────────────── L1 (preprod) ◀── Blockfrost (Lucid) ─┘
+        └───────────────────── L1 (preprod) ◀── L1 provider (Lucid) ─┘
 ```
 
 The hydra-node follows L1 through the **local cardano-node socket** (`--node-socket`), **not**
 hydra-node Blockfrost mode — on the free Blockfrost tier the node drifts and rejects
-operations as `unsynced`. This server still uses Blockfrost (via Lucid) to build its own L1
-transactions. See the [migration doc](./doc/hydra-2x-migration.md#do-not-use-hydra-node-blockfrost-mode).
+operations as `unsynced`. This server reaches L1 through its Lucid provider: Blockfrost in this
+compose stack, Kupo and Ogmios in the deployment verified in October 2026 (`PROVIDER_TYPE=kupmios`).
+See the [migration doc](./doc/hydra-2x-migration.md#do-not-use-hydra-node-blockfrost-mode).
 
 ## Documentation
 
@@ -118,8 +139,9 @@ Environment variables (`src/.env.template`):
 | Variable | Description |
 |---|---|
 | `PORT` | Port this API listens on |
-| `PROVIDER_PROJECT_ID` | Blockfrost project id (used by Lucid to build/submit L1 transactions) |
-| `PROVIDER_URL` | Blockfrost API URL |
+| `PROVIDER_TYPE` | L1 provider used by Lucid: `kupmios` (Kupo + Ogmios) or `blockfrost` (default) |
+| `KUPO_URL`, `OGMIOS_URL` | Kupo and Ogmios URLs; required with `PROVIDER_TYPE=kupmios` |
+| `PROVIDER_PROJECT_ID`, `PROVIDER_URL` | Blockfrost project id and API URL; required with `PROVIDER_TYPE=blockfrost` |
 | `NETWORK` | `Mainnet` \| `Preprod` |
 | `VALIDATOR_REF` | Tx hash that deployed the Blazar validator (its reference script) |
 | `SEED` | 24-word mnemonic of the **Admin** wallet (signs head-management transactions) |
@@ -150,23 +172,26 @@ Full schemas and integration notes in [`doc/api-integration.md`](./doc/api-integ
 | `GET /state?id=` | Head/funding status (`INITIALIZING → MERGING → COMMITTING → RUNNING`, …) |
 | `GET /query-funds?address=` | A user's/merchant's funds on L1 and L2 |
 | `POST /pay-merchant` | Pay a merchant off-chain inside the head (L2) |
+| `PUT /accounts/me/public-key` | Register the payer phone's ed25519 public key (once per account) |
+| `GET /payments/:id/sign-payload` | The funds UTxO a payment would spend and the `PayInfo` bytes to sign |
+| `POST /payments/:id/authorize` | The payer's consent; requires the phone's signature over `PayInfo` |
 | `POST /incremental-commit` | Add funds to a running head |
 | `POST /withdraw` | Settle funds L2→L1 via decommit |
+| `POST /withdraw/l1` | Pay out a user's funds that sit at the validator on L1 (after a decommit or a fanout) |
 | `POST /incremental-decommit` | Decommit a single funds UTxO L2→L1 |
-| `POST /close-head?id=` | Decommit merchant funds, `Close`, then `Fanout` the rest to L1 |
+| `POST /close-head?id=` | Decommit merchant funds, `Close`, `Fanout`, then pay the users out on L1 |
 
-> **Note (hydra-node 2.2.0):** a head that has had an incremental decommit (any
-> `/withdraw`, and the merchant decommit in `/close-head`) cannot reach `Fanout` — the node re-runs
-> the Blazar validator on the already-settled UTxO and throws `FailedToConstructPartialFanoutTx`.
-> Funds are unaffected (the decommits settle them to L1); only head cleanup is blocked. See
-> [doc/hydra-2x-migration.md](doc/hydra-2x-migration.md#known-limitation-fanout-after-decommit).
+> **Closing a head.** Until October 2026 a head that had an incremental decommit could not reach
+> `Fanout`. The causes were in this application and are fixed (pull request #92); see
+> [doc/hydra-2x-migration.md](doc/hydra-2x-migration.md#fanout-after-decommit-resolved-in-october-2026).
 
 ## Tech stack
 
 - **Off-chain / backend:** TypeScript, [Lucid Evolution](https://github.com/Anastasia-Labs/lucid-evolution),
   Express, `ws`, Axios, Prisma + SQLite, Zod; tested with Vitest.
 - **On-chain:** Aiken (PlutusV3) validator.
-- **Infra:** cardano-node `11.0.1`, hydra-node `2.2.0`, Caddy.
+- **Infra:** cardano-node `11.0.1`, hydra-node `2.2.0`, Caddy (as pinned in `docker-compose.yaml`; see
+  [Status](#status-12-october-2026) for the versions of the October 2026 runs).
 
 ## License
 

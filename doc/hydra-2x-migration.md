@@ -27,15 +27,15 @@ has to be recycled daily to take in new deposits — funds can be added to a run
 │   11.0.1     │ node.socket │    2.2.0     │  :4001      │   (this API) │           │ (TLS) │
 └─────────────┘             └──────────────┘             └──────────────┘           └───────┘
         ▲                                                        │
-        └────────────────── L1 (preprod) ◀── Blockfrost (Lucid) ─┘
+        └───────────────── L1 (preprod) ◀── L1 provider (Lucid) ─┘
 ```
 
 - **cardano-node** follows the L1 chain and exposes a local UNIX socket
   (`/ipc/node.socket`, shared with hydra-node as `/devnet/node.socket`).
 - **hydra-node** runs the head; it reads L1 through the **local cardano-node socket**
   (`--node-socket` + `--testnet-magic 1`).
-- **blazar-hydra** (this server) builds L1 transactions through **Blockfrost** (Lucid
-  Evolution provider) and drives the head over the hydra-node WebSocket/HTTP API.
+- **blazar-hydra** (this server) builds L1 transactions through its Lucid Evolution provider
+  (**Kupo + Ogmios** or **Blockfrost**) and drives the head over the hydra-node WebSocket/HTTP API.
 
 ### Do NOT use hydra-node Blockfrost mode
 
@@ -90,7 +90,8 @@ funding waits roughly `DP … 2·DP` **per deposit**, sequentially. Status path:
 
 The hydra-node validates L2 transactions against `--ledger-protocol-parameters`
 (`protocol-parameters.json`). blazar builds L2 transactions with Lucid, which computes the
-`script_data_hash` using the **cost models Lucid gets from Blockfrost (current preprod PV11)**.
+`script_data_hash` using the **cost models Lucid reads from L1 through its provider (current
+preprod PV11)**.
 
 **The cost models in `protocol-parameters.json` MUST match the current preprod cost models**,
 otherwise the node rejects every script tx with:
@@ -105,18 +106,16 @@ stale file produces a hash mismatch on `/pay` and the `/withdraw` decommit.
 > The cost models are **baked into a head at `Init`**. Changing the file and restarting the
 > node does **not** affect an already-open head — you must open a **fresh** head.
 
-Regenerate the cost models from the exact source Lucid uses (Blockfrost), preserving the L2
-customizations (`txFeeFixed: 0`, `txFeePerByte: 0`, `executionUnitPrices: 0`, the large
-`maxTxExecutionUnits`, `protocolVersion.major: 11`):
+Regenerate the cost models from L1, through the local node, replacing only the PlutusV1, V2 and
+V3 tables and preserving the L2 customizations (`txFeeFixed: 0`, `txFeePerByte: 0`,
+`executionUnitPrices: 0`, the large `maxTxExecutionUnits`, `protocolVersion.major: 11`):
 
 ```bash
-KEY=<blockfrost-preprod-project-id>
-CM=$(curl -s -H "project_id: $KEY" \
-  "https://cardano-preprod.blockfrost.io/api/v0/epochs/latest/parameters" | jq '.cost_models_raw')
+cardano-cli query protocol-parameters --testnet-magic 1 --socket-path /ipc/node.socket > l1-params.json
 cp protocol-parameters.json protocol-parameters.json.bak
-jq --argjson cm "$CM" '.costModels = $cm' protocol-parameters.json.bak > protocol-parameters.json
+jq --slurpfile l1 l1-params.json '.costModels.PlutusV1 = $l1[0].costModels.PlutusV1 | .costModels.PlutusV2 = $l1[0].costModels.PlutusV2 | .costModels.PlutusV3 = $l1[0].costModels.PlutusV3' protocol-parameters.json.bak > protocol-parameters.json
 # sanity: PlutusV3 length should match preprod (350 at PV11), fees should be 0
-jq '.costModels.PlutusV3 | length' protocol-parameters.json
+jq '(.costModels.PlutusV3 | length), .txFeePerByte' protocol-parameters.json
 ```
 
 ## hydra-node configuration
@@ -181,9 +180,9 @@ jq '.costModels.PlutusV3 | length' protocol-parameters.json
   waits raised to 300s (preprod block times intermittently exceeded the old 60s/120s even when
   the tx posts fine). Before `Close` it submits a **no-op L2 self-transfer**
   (`refreshSnapshotBeforeClose`) to advance the head to a fresh confirmed snapshot — correct
-  client behavior so `Close` doesn't capture a stale snapshot. **Known limitation:** on a head
-  that had an incremental decommit this still does **not** let the head reach `Fanout` — see
-  ["Known limitation: fanout after decommit"](#known-limitation-fanout-after-decommit).
+  client behavior so `Close` doesn't capture a stale snapshot. On hydra-node 2.2.0 a head
+  that had an incremental decommit still did **not** reach `Fanout`; this was resolved in October
+  2026 — see ["Fanout after decommit"](#fanout-after-decommit-resolved-in-october-2026).
 - `server.ts`: the `bigint` body middleware now parses only a **non-empty** body. After
   `express.raw`, an empty body is an empty (truthy) `Buffer`, so `JSONbig.parse("")` threw and
   surfaced as a default-Express `[object Object]` 500 on body-less POSTs like `/close-head`
@@ -195,7 +194,30 @@ jq '.costModels.PlutusV3 | length' protocol-parameters.json
   `utxoToDecommit` in the closing snapshot and making `Fanout` fail with
   `FailedToConstructPartialFanoutTx`. The poll is WS-independent and specific to each decommit.
 
-## Known limitation: fanout after decommit
+## Fanout after decommit (resolved in October 2026)
+
+**Resolution (12 October 2026, pull request #92).** A head with decommits now closes and fans out.
+Two causes were found in this application, and both are fixed in the backend:
+
+1. **`Close` rejected with `H65` (`ChangedHeadAdaOverhead`).** Each `/commit` also deposited a copy
+   of the UTxO that holds the validator's reference script, so the head's value on L1 grew at every
+   commit while L2 held that UTxO once. The commit blueprint now deposits only the user's funds UTxO
+   (`tx-builders/commit-funds.ts`). This was the failure of the 9 July 2026 test.
+2. **`Fanout` rejected with `H4` (`HeadValueIsNotPreserved`).** Validation tokens minted on L1 at
+   deposit were burned inside the head by user withdrawals, while the head output on L1 still held
+   them. User funds now leave the head with their token (an intact decommit while the head is open,
+   or the fanout at close) and are paid out on L1 by `UserWithdraw`; merchant tokens are minted and
+   burned inside the head, as before. `Close` is sent only when the head output on L1 and the L2
+   state hold the same validation tokens (`handlers/close-head.ts`).
+
+Verified on preprod on 12 October 2026 with `hydra-node 2.4.1` (build `44173ead` of the Hydra `master`
+branch): five heads closed and finalized, among them heads with user and merchant withdrawals
+before `Close`, and one with 24 users.
+
+### Analysis written for hydra-node 2.2.0 (June 2026, kept as history)
+
+The text below attributes the failure to the node. It was not re-tested on `2.2.0` after the fix
+above.
 
 A head that has had an **incremental decommit** (every `/withdraw`, and the merchant decommit in
 `/close-head`) currently **cannot reach `Fanout`** on hydra-node `2.2.0`. The full flow up to and
@@ -260,7 +282,7 @@ docker logs hydra-node-1 --since 2m 2>&1 | grep -iE "drift|NodeSynced"   # drift
 | `/pay` `ScriptIntegrityHashMismatch` | stale cost models in `protocol-parameters.json` | regenerate cost models, open a fresh head |
 | `/pay` or `/withdraw` `TxInvalid: CollateralContainsNonADA` | admin collateral committed with native tokens (admin wallet had no pure-ADA UTxO) | fixed: funding now creates a pure-ADA collateral; open a fresh head |
 | Funding stuck in `COMMITTING` for many minutes | normal deposit settlement (`DP … 2·DP` per deposit) | lower `--deposit-period`; wait |
-| Close reaches `CLOSING`/`FAILED` (`Timeout waiting for HeadIsFinalized`); node logs `Fanout` `PostTxOnChainFailed: FailedToConstructPartialFanoutTx` + a Blazar-validator `Script evaluation error` | hydra-node 2.2.0 re-runs the Blazar validator on the settled `utxoToDecommit` during partial fanout (see Known limitation below) | **open** — node-side; everything up to and including `Close` works |
+| Close reaches `CLOSING`/`FAILED` (`Timeout waiting for HeadIsFinalized`); node logs `Fanout` `PostTxOnChainFailed: FailedToConstructPartialFanoutTx` + a Blazar-validator `Script evaluation error` | seen on hydra-node 2.2.0 before October 2026; two causes in this application (see [Fanout after decommit](#fanout-after-decommit-resolved-in-october-2026)) | **resolved** in pull request #92; verified on hydra-node 2.4.1 (build `44173ead`) |
 | New `/open-head` fails: `Init → CommandFailed`, then commit `400 Head is not open` | a previous head is stuck `Closed`-but-not-finalized (fanout never succeeded) and blocks new heads | wipe the node head state: `docker compose stop hydra-node-1 && rm -rf ./persistence/alice && docker compose up -d hydra-node-1` |
 
 ## Init idempotency (honest `Init`)

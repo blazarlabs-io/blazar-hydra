@@ -8,8 +8,8 @@ Several components are involved in this flow:
 
 * **The Webapp:** Your client-side application that will integrate with this API.
 * **This Server:** Exposes the API and manages the Hydra Head connection.
-* **An Indexer (Blockfrost):** Used by this server (via Lucid) to query L1 and submit the
-  server's own L1 transactions (deposits, merges, deposit-commit transactions).
+* **An L1 provider (Kupo + Ogmios, or Blockfrost):** Used by this server (via Lucid) to query L1
+  and submit the server's own L1 transactions (deposits, merges, deposit-commit transactions).
 * **Hydra Node (2.2.0):** Runs the Hydra Head and validates L2 transactions submitted to it.
 * **A Cardano Node (11.0.1):** Follows L1 and exposes a local socket that the hydra-node uses
   to read the chain (`--node-socket`). Running a local node — rather than hydra-node's
@@ -20,7 +20,7 @@ Several components are involved in this flow:
 
 * This server is **not** responsible for managing the hydra-node or the cardano-node; those
   components are deployed and operated separately (see the deployment repo's `docker-compose`).
-* This server reaches **L1 directly through Blockfrost** (for building/submitting deposit and
+* This server reaches **L1 through its Lucid provider** (for building/submitting deposit and
   merge transactions) and reaches **L2 through the hydra-node** WebSocket/HTTP API.
 
 ### Understanding a Hydra Head

@@ -128,8 +128,9 @@ Context: An Admin wants to close the hydra head for the day, preparing for the o
 For the implementation we use Aiken for the on-chain validators and TypeScript with
 **Lucid Evolution** for the off-chain code and backend. In terms of infrastructure a
 **cardano-node (11.0.1)** runs alongside the **hydra-node (2.2.0)**, which follows L1 through
-the node's local socket; the backend builds L1 transactions through Blockfrost (Lucid). See
-[`hydra-2x-migration.md`](./hydra-2x-migration.md) for the deployment architecture.
+the node's local socket; the backend builds L1 transactions through its Lucid provider
+(Kupo + Ogmios, or Blockfrost). See [`hydra-2x-migration.md`](./hydra-2x-migration.md) for the
+deployment architecture.
 
 ### Hydra limitations
 
